@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Flask To-Do</title>
+  <style>
+    body { font-family: system-ui, Arial, sans-serif; max-width: 800px; margin: 40px auto; padding: 0 16px; }
+    h1 { margin-bottom: 8px; }
+    .card { border: 1px solid #ddd; padding: 16px; border-radius: 10px; margin-bottom: 16px; }
+    input, textarea, select { width: 100%; padding: 10px; margin: 6px 0 12px; border: 1px solid #ccc; border-radius: 8px; }
+    button { padding: 10px 14px; border: 0; border-radius: 8px; cursor: pointer; }
+    button.primary { background: #2563eb; color: white; }
+    button.secondary { background: #f3f4f6; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .row > * { flex: 1; }
+    .task { display: flex; align-items: start; justify-content: space-between; gap: 12px; padding: 10px; border: 1px solid #eee; border-radius: 8px; margin-bottom: 8px; }
+    .badge { padding: 2px 8px; border-radius: 999px; background: #e5e7eb; font-size: 12px; }
+    .completed { text-decoration: line-through; color: #6b7280; }
+    .status-completed { background: #bbf7d0; }
+  </style>
+</head>
+<body>
+  <h1>Flask To-Do</h1>
+  <p>Register or log in to manage your tasks. Uses JWT for API auth.</p>
+
+  <div class="card">
+    <h2>Auth</h2>
+    <div class="row">
+      <input id="email" type="email" placeholder="Email" />
+      <input id="password" type="password" placeholder="Password" />
+    </div>
+    <div class="row">
+      <button class="secondary" onclick="register()">Register</button>
+      <button class="primary" onclick="login()">Login</button>
+      <button onclick="logout()">Logout</button>
+    </div>
+    <p id="authStatus"></p>
+  </div>
+
+  <div class="card">
+    <h2>Create Task</h2>
+    <input id="title" placeholder="Task title" />
+    <textarea id="description" placeholder="Description (optional)"></textarea>
+    <button class="primary" onclick="createTask()">Add Task</button>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <h2 style="flex: none;">Your Tasks</h2>
+      <select id="filter" onchange="loadTasks()">
+        <option value="">All</option>
+        <option value="pending">Pending</option>
+        <option value="completed">Completed</option>
+      </select>
+      <button class="secondary" onclick="loadTasks()">Refresh</button>
+    </div>
+    <div id="tasks"></div>
+  </div>
+
+<script>
+  const apiBase = '';
+  let token = localStorage.getItem('token') || '';
+  updateAuthStatus();
+
+  async function register() {
+    const email = document.getElementById('email').value.trim();
+    const password = document.getElementById('password').value;
+    const res = await fetch(`${apiBase}/auth/register`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password })
+    });
+    const data = await res.json();
+    alert(data.message || data.error || 'Something happened');
+  }
+
+  async function login() {
+    const email = document.getElementById('email').value.trim();
+    const password = document.getElementById('password').value;
+    const res = await fetch(`${apiBase}/auth/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password })
+    });
+    const data = await res.json();
+    if (res.ok) {
+      token = data.access_token;
+      localStorage.setItem('token', token);
+      updateAuthStatus('Logged in');
+      loadTasks();
+    } else {
+      alert(data.error || 'Login failed');
+    }
+  }
+
+  function logout() {
+    token = '';
+    localStorage.removeItem('token');
+    updateAuthStatus('Logged out');
+    document.getElementById('tasks').innerHTML = '';
+  }
+
+  function updateAuthStatus(msg) {
+    const el = document.getElementById('authStatus');
+    el.textContent = token ? (msg || 'Authenticated') : (msg || 'Not authenticated');
+  }
+
+  async function createTask() {
+    if (!token) return alert('Please log in first.');
+    const title = document.getElementById('title').value.trim();
+    const description = document.getElementById('description').value.trim();
+    const res = await fetch(`${apiBase}/api/tasks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify({ title, description })
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      return alert(err.error || 'Failed to create task');
+    }
+    document.getElementById('title').value = '';
+    document.getElementById('description').value = '';
+    loadTasks();
+  }
+
+  async function loadTasks() {
+    if (!token) return;
+    const filter = document.getElementById('filter').value;
+    const url = new URL(`${apiBase}/api/tasks`, window.location.origin);
+    if (filter) url.searchParams.set('status', filter);
+    const res = await fetch(url, { headers: { 'Authorization': `Bearer ${token}` } });
+    const tasks = await res.json();
+    renderTasks(tasks);
+  }
+
+  function renderTasks(tasks) {
+    const container = document.getElementById('tasks');
+    if (!Array.isArray(tasks) || tasks.length === 0) {
+      container.innerHTML = '<p>No tasks yet.</p>';
+      return;
+    }
+    container.innerHTML = '';
+    tasks.forEach(t => {
+      const div = document.createElement('div');
+      div.className = 'task';
+      const titleClass = t.status === 'completed' ? 'completed' : '';
+      div.innerHTML = `
+        <div>
+          <div><strong class="${titleClass}">${escapeHtml(t.title)}</strong></div>
+          <div>${escapeHtml(t.description || '')}</div>
+          <div>
+            <span class="badge ${t.status === 'completed' ? 'status-completed' : ''}">${t.status}</span>
+            <small>Created: ${new Date(t.created_at).toLocaleString()}</small>
+          </div>
+        </div>
+        <div style="display:flex; gap:6px;">
+          <button onclick="toggleStatus(${t.id}, '${t.status}')">Toggle</button>
+          <button onclick="editTask(${t.id})">Edit</button>
+          <button onclick="deleteTask(${t.id})">Delete</button>
+        </div>
+      `;
+      container.appendChild(div);
+    });
+  }
+
+  async function toggleStatus(id, current) {
+    const next = current === 'completed' ? 'pending' : 'completed';
+    await updateTask(id, { status: next });
+  }
+
+  async function editTask(id) {
+    const title = prompt('New title (leave blank to keep same):');
+    const description = prompt('New description (leave blank to keep same):');
+    await updateTask(id, { title, description });
+  }
+
+  async function updateTask(id, payload) {
+    if (!token) return alert('Please log in first.');
+    const res = await fetch(`${apiBase}/api/tasks/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      return alert(err.error || 'Failed to update');
+    }
+    loadTasks();
+  }
+
+  async function deleteTask(id) {
+    if (!token) return alert('Please log in first.');
+    if (!confirm('Delete this task?')) return;
+    const res = await fetch(`${apiBase}/api/tasks/${id}`, {
+      method: 'DELETE', headers: { 'Authorization': `Bearer ${token}` }
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      return alert(err.error || 'Failed to delete');
+    }
+    loadTasks();
+  }
+
+  function escapeHtml(s) {
+    return String(s || '').replace(/[&<>"]+/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  }
+
+  if (token) loadTasks();
+</script>
+</body>
+</html>
